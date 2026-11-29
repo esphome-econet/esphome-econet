@@ -24,6 +24,10 @@ esphome:
 preferences:
   flash_write_interval: "24h"
 wifi:
+  # ESPHome defaults ESP32 to light modem-sleep, which can cause packet loss
+  # or dropped connections on some APs. Mains-powered appliance monitors don't
+  # need Wi-Fi sleep; override with `power_save_mode: light` if desired.
+  power_save_mode: none
   ap:
 captive_portal:
 api:
