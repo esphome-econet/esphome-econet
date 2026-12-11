@@ -232,7 +232,7 @@ class Econet : public Component, public uart::UARTDevice {
   void drain_rx_frames_(bool timeout_flush);
   void parse_message_(const uint8_t *b, bool is_tx);
   bool parse_rx_frame_(size_t frame_len);
-  void handle_response_(const EconetDatapointID &datapoint_id, const uint8_t *p, uint8_t len);
+  void handle_response_(const EconetDatapointID &datapoint_id, const uint8_t *p, uint8_t len, bool is_class1 = false);
   // Warns about a read request issued while the previous one is still unanswered, rate limited,
   // and adds an RX-aware hint about the usual causes while no read has ever been answered.
   void log_unanswered_read_();

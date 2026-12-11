@@ -97,6 +97,20 @@ std::vector<uint8_t> make_class2_unsupported_item() {
   return make_class2_item({static_cast<uint8_t>(0x80 | 21), 0x00, 0x00});
 }
 
+std::vector<uint8_t> make_read_class1_payload(const std::string &name) {
+  std::vector<uint8_t> p = {0x01, 0x01, 0x00, 0x00};
+  for (size_t i = 0; i < 8; i++) {
+    p.push_back(i < name.size() ? static_cast<uint8_t>(name[i]) : 0x00);
+  }
+  return p;
+}
+
+std::vector<uint8_t> make_class1_header(uint8_t wire_type, float min_v, float max_v) {
+  auto mn = float_be(min_v);
+  auto mx = float_be(max_v);
+  return {wire_type, 0x00, 0x00, mn[0], mn[1], mn[2], mn[3], mx[0], mx[1], mx[2], mx[3]};
+}
+
 std::vector<uint8_t> make_read_class2_payload(const std::vector<std::string> &names) {
   std::vector<uint8_t> p = {0x02, 0x01};
   for (const auto &n : names) {
@@ -1343,8 +1357,9 @@ void test_timeout_recovery_reentrancy_zero_dst_and_request_once() {
     EXPECT(uart.tx_frames.size() == 1);
     EXPECT(eco.our_read_awaiting_res_);
 
-    // Corrupt frame + two stray 0x80 bytes (forming a false oversized length candidate) + valid ACK for our read.
-    auto corrupt_f = build_frame(0x380, 0x680, 31, {0x07, 0x00});
+    // Corrupt frame + two stray 0x80 bytes (forming a false oversized length candidate at offset 3 whose
+    // reserved byte 11 is 0x00 so it survives header sync checks) + valid ACK for our read.
+    auto corrupt_f = build_frame(0x380, 0x680, 31, {0x00, 0x00});
     corrupt_f.back() ^= 0x55;
     auto ack_f = build_frame(0x340, 0x380, 6, make_class2_float_item(73.5f));
     std::vector<uint8_t> burst = corrupt_f;
@@ -2296,6 +2311,147 @@ void test_mcu_connected_echo_window_and_rx_diagnostics() {
   }
 }
 
+void test_class1_non_raw_responses_and_len_hi_check() {
+  std::cout << "[TEST] Class 1 PropType=1 11-byte header for FLOAT/TEXT/ENUM_TEXT & b[11]!=0 resync...\n";
+  g_mock_millis = 1000;
+  uart::MockUART uart;
+  TestableEconet eco;
+  eco.set_uart_parent(&uart);
+  eco.set_src_address(0x340);
+  eco.set_dst_address(0x380);
+
+  struct State {
+    float got_float = -1.0f;
+    std::string got_text;
+    uint8_t got_enum = 255;
+    std::string got_enum_str;
+    std::vector<uint8_t> got_raw;
+    int float_calls = 0;
+  } st;
+
+  eco.register_listener(
+      "COOLSETP", -1, false,
+      [&st](const EconetDatapoint &dp) {
+        st.got_float = dp.value_float;
+        st.float_calls++;
+      },
+      false, 0x380);
+  eco.register_listener(
+      "SW_VERSN", -1, false, [&st](const EconetDatapoint &dp) { st.got_text = dp.value_string; }, false, 0x380);
+  eco.register_listener(
+      "STATMODE", -1, false,
+      [&st](const EconetDatapoint &dp) {
+        st.got_enum = dp.value_enum;
+        st.got_enum_str = dp.value_string;
+      },
+      false, 0x380);
+  eco.register_listener(
+      "AIRHSTAT", -1, false, [&st](const EconetDatapoint &dp) { st.got_raw = dp.value_raw; }, true, 0x3C0);
+  eco.setup();
+
+  // 1) Snooped Class 1 PropType=1 FLOAT (11-byte header + 4-byte float = 15 bytes).
+  {
+    auto ack = make_class1_header(0x80, 52.0f, 92.0f);
+    auto fb = float_be(72.0f);
+    ack.insert(ack.end(), fb.begin(), fb.end());
+    uart.feed_rx(build_frame(0x380, 0x680, 30, make_read_class1_payload("COOLSETP")));
+    uart.feed_rx(build_frame(0x680, 0x380, 6, ack));
+    eco.loop();
+    EXPECT(st.got_float == 72.0f);
+    EXPECT(st.float_calls == 1);
+  }
+
+  // 2) Snooped Class 1 PropType=1 TEXT (11-byte header + space-padded string + NUL).
+  {
+    auto ack = make_class1_header(0x81, 0.0f, 0.0f);
+    const std::string ver = "AC-RHUI-03-03-09";
+    ack.insert(ack.end(), ver.begin(), ver.end());
+    ack.push_back(0x00);
+    g_mock_millis += 20;
+    uart.feed_rx(build_frame(0x380, 0x680, 30, make_read_class1_payload("SW_VERSN")));
+    uart.feed_rx(build_frame(0x680, 0x380, 6, ack));
+    eco.loop();
+    EXPECT(st.got_text == "AC-RHUI-03-03-09");
+  }
+
+  // 3) Snooped Class 1 PropType=1 ENUM_TEXT (11-byte header + value + label_len + label).
+  {
+    auto ack = make_class1_header(0x82, 0.0f, 5.0f);
+    const std::string lbl = "Cooling       ";
+    ack.push_back(1);
+    ack.push_back(static_cast<uint8_t>(lbl.size()));
+    ack.insert(ack.end(), lbl.begin(), lbl.end());
+    g_mock_millis += 20;
+    uart.feed_rx(build_frame(0x380, 0x680, 30, make_read_class1_payload("STATMODE")));
+    uart.feed_rx(build_frame(0x680, 0x380, 6, ack));
+    eco.loop();
+    EXPECT(st.got_enum == 1);
+    EXPECT(st.got_enum_str == "Cooling");
+  }
+
+  // 4) Snooped Class 1 PropType=1 RAW preserves full payload including the 11-byte header.
+  {
+    auto ack = make_class1_header(0x84, 0.0f, 0.0f);
+    ack.push_back(0xDB);
+    ack.push_back(0x01);
+    ack.push_back(0x00);
+    g_mock_millis += 20;
+    uart.feed_rx(build_frame(0x3C0, 0x380, 30, make_read_class1_payload("AIRHSTAT")));
+    uart.feed_rx(build_frame(0x380, 0x3C0, 6, ack));
+    eco.loop();
+    EXPECT(st.got_raw == ack);
+  }
+
+  // 5) Truncated Class 1 FLOAT (only 7 bytes, missing 8-byte min/max) is rejected cleanly.
+  {
+    g_mock_millis += 20;
+    uart.feed_rx(build_frame(0x380, 0x680, 30, make_read_class1_payload("COOLSETP")));
+    uart.feed_rx(build_frame(0x680, 0x380, 6, make_float_value_bytes(65.0f)));
+    eco.loop();
+    EXPECT(st.got_float == 72.0f);
+    EXPECT(st.float_calls == 1);
+  }
+
+  // 6) homeassistant_read() Class 1 retry decodes non-RAW FLOAT properly.
+  {
+    uart.on_tx = [&](const std::vector<uint8_t> &tx) {
+      if (tx.size() >= 16 && tx[13] == 30) {
+        g_mock_millis += 20;
+        if (tx[14] == 2) {
+          uart.feed_rx(build_frame(0x340, 0x380, 6, make_class2_unsupported_item()));
+        } else if (tx[14] == 1) {
+          auto ack = make_class1_header(0x80, 50.0f, 90.0f);
+          auto fb = float_be(68.5f);
+          ack.insert(ack.end(), fb.begin(), fb.end());
+          uart.feed_rx(build_frame(0x340, 0x380, 6, ack));
+        }
+      }
+    };
+    auto res = eco.homeassistant_read("HEATSETP", 0x380);
+    uart.on_tx = nullptr;
+    EXPECT(res["type"] == "FLOAT");
+    EXPECT(res["value"] == "68.5");
+  }
+
+  // 7) Reserved byte 11 (LEN_HI) != 0 triggers immediate resync onto a valid frame behind garbage
+  // without waiting for a bogus 250-byte payload or logging a CRC error.
+  {
+    esphome::test_log::reset();
+    std::vector<uint8_t> stream = {
+        0x80, 0x00, 0x03, 0x40, 0x00, 0x80, 0x00, 0x03, 0x80, 0x00, 0xFA, 0x01,  // invalid LEN_HI = 0x01
+    };
+    auto read_f = build_frame(0x380, 0x680, 30, make_read_class2_payload({"COOLSETP"}));
+    auto ack_f = build_frame(0x680, 0x380, 6, make_class2_float_item(74.0f));
+    stream.insert(stream.end(), read_f.begin(), read_f.end());
+    stream.insert(stream.end(), ack_f.begin(), ack_f.end());
+    g_mock_millis += 20;
+    uart.feed_rx(stream);
+    eco.loop();
+    EXPECT(st.got_float == 74.0f);
+    EXPECT(esphome::test_log::warnings.empty());
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -2314,6 +2470,7 @@ int main() {
   test_timeout_recovery_reentrancy_zero_dst_and_request_once();
   test_boot_polling_recovery_pre_tx_parse_and_zero_copy_rx();
   test_mcu_connected_echo_window_and_rx_diagnostics();
+  test_class1_non_raw_responses_and_len_hi_check();
   std::cout << "\nAll EcoNet C++ unit tests passed!\n";
   return 0;
 }
