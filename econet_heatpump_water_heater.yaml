@@ -129,6 +129,46 @@ sensor:
     unit_of_measurement: "%"
     state_class: "measurement"
     entity_category: "diagnostic"
+  - platform: econet
+    name: "Expansion Valve Superheat"
+    id: expansion_valve_superheat
+    sensor_datapoint: EXVSUPER
+    request_mod: 5
+    unit_of_measurement: "°F"
+    accuracy_decimals: 1
+    device_class: "temperature_delta"
+    state_class: "measurement"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "Expansion Valve Superheat Setpoint"
+    id: expansion_valve_superheat_setpoint
+    sensor_datapoint: EXV_SHSP
+    request_mod: 5
+    unit_of_measurement: "°F"
+    accuracy_decimals: 1
+    device_class: "temperature_delta"
+    state_class: "measurement"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "Stored Thermal Energy"
+    id: stored_thermal_energy
+    sensor_datapoint: ENGYCURR
+    request_mod: 5
+    unit_of_measurement: "Wh"
+    accuracy_decimals: 0
+    device_class: "energy_storage"
+    state_class: "measurement"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "Thermal Energy Capacity"
+    id: thermal_energy_capacity
+    sensor_datapoint: ENGYTOTL
+    request_mod: 5
+    unit_of_measurement: "Wh"
+    accuracy_decimals: 0
+    device_class: "energy_storage"
+    state_class: "measurement"
+    entity_category: "diagnostic"
 
 binary_sensor:
   - platform: econet
@@ -136,6 +176,12 @@ binary_sensor:
     id: compressor
     sensor_datapoint: COMP_RLY
     device_class: "running"
+  - platform: econet
+    name: "Demand Response Override"
+    id: demand_response_override
+    sensor_datapoint: DRESOVER
+    request_mod: 5
+    entity_category: "diagnostic"
 
 text_sensor:
   - platform: econet
@@ -148,6 +194,28 @@ text_sensor:
     id: unittype
     sensor_datapoint: UNITTYPE
     request_mod: 5
+    request_once: true
+    icon: "mdi:information-box"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "CTA-2045 Mode"
+    id: cta_2045_mode
+    sensor_datapoint: CTA_MODE
+    request_mod: 5
+    icon: "mdi:transmission-tower"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "CTA-2045 Status"
+    id: cta_2045_status
+    sensor_datapoint: CTA_STAT
+    request_mod: 5
+    icon: "mdi:transmission-tower"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "WiFi SW Version"
+    id: wifi_sw_version
+    sensor_datapoint: SWMVERSN
+    request_mod: 4
     request_once: true
     icon: "mdi:information-box"
     entity_category: "diagnostic"
