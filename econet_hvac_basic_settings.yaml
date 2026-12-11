@@ -33,8 +33,8 @@ select:
     enum_datapoint: OATSELCT
     src_address: ${thermostat_address}
     options:
+      0: "Internet"
       1: "Equipment"
-      2: "Internet"
     icon: "mdi:home-thermometer"
     entity_category: "config"
     request_mod: 14
@@ -47,7 +47,8 @@ select:
       0: "Lowest"
       1: "Lower"
       2: "None"
-      3: "Highest"
+      3: "Higher"
+      4: "Highest"
     icon: "mdi:waves-arrow-right"
     entity_category: "config"
     request_mod: 14
@@ -60,7 +61,8 @@ select:
       0: "Lowest"
       1: "Lower"
       2: "None"
-      3: "Highest"
+      3: "Higher"
+      4: "Highest"
     icon: "mdi:waves-arrow-right"
     entity_category: "config"
     request_mod: 14
