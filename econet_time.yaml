@@ -242,3 +242,12 @@ number:
             lambda: "return !id(irtc_initial_sync_done);"
           then:
             - script.execute: sync_mcu_time
+
+switch:
+  - platform: econet
+    name: "Daylight Savings Enable"
+    id: dst_enable
+    switch_datapoint: DST_ENAB
+    entity_category: "config"
+    icon: "mdi:sun-clock"
+    request_mod: 8
