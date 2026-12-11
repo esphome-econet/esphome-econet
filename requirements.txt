@@ -1,2 +1,2 @@
-esphome>=2026.11.1
+esphome>=2026.11.2
 pre-commit>=4.7.0
