@@ -2584,8 +2584,7 @@ void test_skip_unsupported_periodic_polling() {
   float spt_val = -1.0f;
   float filt_380_val = -1.0f;
   float filt_400_val = -1.0f;
-  eco.register_listener(
-      "SPT", 0, false, [&](const EconetDatapoint &dp) { spt_val = dp.value_float; }, false, 0x380);
+  eco.register_listener("SPT", 0, false, [&](const EconetDatapoint &dp) { spt_val = dp.value_float; }, false, 0x380);
   eco.register_listener(
       "FILTUSED", 0, false,
       [&](const EconetDatapoint &dp) {
