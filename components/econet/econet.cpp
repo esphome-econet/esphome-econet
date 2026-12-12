@@ -852,7 +852,12 @@ void Econet::handle_response_(const EconetDatapointID &datapoint_id, const uint8
       return;
     }
     case EconetDatapointType::UNSUPPORTED:
-      ESP_LOGW(TAG, "  %s : UNSUPPORTED", datapoint_id.name.c_str());
+      if (this->is_cached_unsupported_(datapoint_id.name, datapoint_id.address)) {
+        ESP_LOGV(TAG, "  %s : UNSUPPORTED", datapoint_id.name.c_str());
+      } else {
+        ESP_LOGW(TAG, "  %s (0x%lx): UNSUPPORTED (skipping future periodic reads)", datapoint_id.name.c_str(),
+                 (unsigned long) datapoint_id.address);
+      }
       this->send_datapoint_(datapoint_id,
                             EconetDatapoint{.value_raw = {}, .value_string = "", .value_float = 0, .type = item_type});
       return;
@@ -950,6 +955,9 @@ void Econet::loop() {
     if (this->mcu_connected_binary_sensor_ != nullptr) {
       this->mcu_connected_binary_sensor_->publish_state(this->mcu_connected_);
     }
+    // Re-probe previously UNSUPPORTED datapoints once after an MCU disconnect/reconnect
+    // (e.g. MCU reboot or firmware update while the ESP remains running).
+    this->clear_unsupported_datapoints_();
   }
 
   if ((now - this->last_read_data_ > RECEIVE_TIMEOUT) && !this->rx_message_.empty()) {
@@ -1057,6 +1065,21 @@ bool Econet::is_cached_from_mcu_(const DatapointName &name, uint32_t address) co
          }) != this->datapoints_.end();
 }
 
+bool Econet::is_cached_unsupported_(const DatapointName &name, uint32_t address) const {
+  return std::find_if(this->datapoints_.begin(), this->datapoints_.end(), [&](const DatapointEntry &e) {
+           return e.from_mcu && e.data.type == EconetDatapointType::UNSUPPORTED && e.id.name == name &&
+                  e.id.address == address;
+         }) != this->datapoints_.end();
+}
+
+void Econet::clear_unsupported_datapoints_() {
+  this->datapoints_.erase(std::remove_if(this->datapoints_.begin(), this->datapoints_.end(),
+                                         [](const DatapointEntry &e) {
+                                           return e.from_mcu && e.data.type == EconetDatapointType::UNSUPPORTED;
+                                         }),
+                          this->datapoints_.end());
+}
+
 void Econet::request_strings_() {
   StaticVector<const DatapointName *, MAX_OBJECTS_PER_REQUEST> temp_objects;
   uint32_t dst_adr = this->dst_adr_;
@@ -1125,8 +1148,9 @@ void Econet::request_strings_() {
     }
 
     const size_t mod_count = this->request_mods_.size();
+    const size_t start_mod_idx = this->next_request_mod_index_;
     for (size_t step = 0; step < mod_count; step++) {
-      const size_t mod_idx = (this->next_request_mod_index_ + step) % mod_count;
+      const size_t mod_idx = (start_mod_idx + step) % mod_count;
       const uint8_t request_mod = this->request_mods_[mod_idx];
       bool due = !this->request_mod_requested_[request_mod] || this->request_mod_offset_[request_mod] > 0 ||
                  (this->loop_now_ - this->request_mod_last_requested_[request_mod]) >=
@@ -1154,7 +1178,8 @@ void Econet::request_strings_() {
       size_t idx = start_idx;
       while (idx < datapoint_ids.size() && temp_objects.size() < MAX_OBJECTS_PER_REQUEST) {
         const auto &id = datapoint_ids[idx];
-        if (this->is_request_once_(id, dst_adr) && this->is_cached_from_mcu_(id, dst_adr)) {
+        if ((this->is_request_once_(id, dst_adr) && this->is_cached_from_mcu_(id, dst_adr)) ||
+            this->is_cached_unsupported_(id, dst_adr)) {
           idx++;
           continue;
         }
@@ -1181,8 +1206,8 @@ void Econet::request_strings_() {
       }
 
       if (temp_objects.empty()) {
-        // Every remaining item in this request_mod was an already-cached request_once datapoint;
-        // check the next due request_mod rather than wasting this loop iteration.
+        // Every remaining item in this request_mod was already cached as request_once or
+        // UNSUPPORTED; check the next due request_mod rather than wasting this loop iteration.
         continue;
       }
       selected_mod = static_cast<int8_t>(request_mod);

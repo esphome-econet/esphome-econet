@@ -2566,6 +2566,164 @@ void test_enum_num_datapoint_support() {
   EXPECT(delay_number.state == 150.0f);
 }
 
+void test_skip_unsupported_periodic_polling() {
+  std::cout << "[TEST] Skip periodic polling of UNSUPPORTED datapoints & re-probe after MCU disconnect...\n";
+  g_mock_millis = 1000;
+  uart::MockUART uart;
+  TestableEconet eco;
+  eco.set_uart_parent(&uart);
+  eco.set_update_interval(5000);
+  eco.set_mcu_connected_timeout(20000);
+  eco.set_src_address(0x340);
+  eco.set_dst_address(0x380);
+  eco.add_request_mod_address(2, 0x400);
+
+  // mod 0 (0x380): SPT (supported) + FILTUSED (unsupported on 0x380)
+  // mod 1 (0x380): ODU_LOCK (entire mod unsupported on 0x380)
+  // mod 2 (0x400): FILTUSED (same name on a different address must NOT be suppressed!)
+  float spt_val = -1.0f;
+  float filt_380_val = -1.0f;
+  float filt_400_val = -1.0f;
+  eco.register_listener("SPT", 0, false, [&](const EconetDatapoint &dp) { spt_val = dp.value_float; }, false, 0x380);
+  eco.register_listener(
+      "FILTUSED", 0, false,
+      [&](const EconetDatapoint &dp) {
+        if (dp.type == EconetDatapointType::FLOAT) {
+          filt_380_val = dp.value_float;
+        }
+      },
+      false, 0x380);
+  eco.register_listener("ODU_LOCK", 1, false, [](const EconetDatapoint &) {}, false, 0x380);
+  eco.register_listener(
+      "FILTUSED", 2, false,
+      [&](const EconetDatapoint &dp) {
+        if (dp.type == EconetDatapointType::FLOAT) {
+          filt_400_val = dp.value_float;
+        }
+      },
+      false, 0x400);
+  eco.setup();
+
+  auto read_names = [](const std::vector<uint8_t> &frame) {
+    std::vector<std::string> names;
+    if (frame.size() < 16 || frame[13] != 30 || frame[14] != 2) {
+      return names;
+    }
+    const size_t data_len = frame[10];
+    for (size_t pos = 2; pos + 10 <= data_len; pos += 10) {
+      DatapointName dn(reinterpret_cast<const char *>(&frame[14 + pos + 2]), 8);
+      names.emplace_back(dn.c_str());
+    }
+    return names;
+  };
+
+  // 1) Initial boot polls: mod 0 -> SPT + FILTUSED, mod 1 -> ODU_LOCK, mod 2 -> FILTUSED (0x400).
+  g_mock_millis = 1200;
+  eco.loop();
+  EXPECT(uart.tx_frames.size() == 1);
+  EXPECT(read_names(uart.tx_frames[0]) == std::vector<std::string>({"SPT", "FILTUSED"}));
+  g_mock_millis = 1220;
+  uart.feed_rx(
+      build_frame(0x340, 0x380, 6, concat_items({make_class2_float_item(70.0f), make_class2_unsupported_item()})));
+  eco.loop();
+  EXPECT(std::fabs(spt_val - 70.0f) < 0.001f);
+
+  uart.tx_frames.clear();
+  g_mock_millis = 1350;
+  eco.loop();
+  EXPECT(uart.tx_frames.size() == 1);
+  EXPECT(read_names(uart.tx_frames[0]) == std::vector<std::string>({"ODU_LOCK"}));
+  g_mock_millis = 1370;
+  uart.feed_rx(build_frame(0x340, 0x380, 6, make_class2_unsupported_item()));
+  eco.loop();
+
+  uart.tx_frames.clear();
+  g_mock_millis = 1500;
+  eco.loop();
+  EXPECT(uart.tx_frames.size() == 1);
+  EXPECT(uart.tx_frames[0][2] == 0x04 && uart.tx_frames[0][3] == 0x00);
+  EXPECT(read_names(uart.tx_frames[0]) == std::vector<std::string>({"FILTUSED"}));
+  g_mock_millis = 1520;
+  uart.feed_rx(build_frame(0x340, 0x400, 6, make_class2_float_item(45.0f)));
+  eco.loop();
+  EXPECT(std::fabs(filt_400_val - 45.0f) < 0.001f);
+
+  // 2) Next periodic cycle: mod 0 skips FILTUSED, mod 1 transmits nothing (all unsupported), mod 2 still polls 0x400.
+  uart.tx_frames.clear();
+  g_mock_millis = 7000;
+  eco.loop();
+  EXPECT(uart.tx_frames.size() == 1);
+  EXPECT(uart.tx_frames[0][2] == 0x03 && uart.tx_frames[0][3] == 0x80);
+  EXPECT(read_names(uart.tx_frames[0]) == std::vector<std::string>({"SPT"}));
+  g_mock_millis = 7020;
+  uart.feed_rx(build_frame(0x340, 0x380, 6, make_class2_float_item(71.0f)));
+  eco.loop();
+  EXPECT(std::fabs(spt_val - 71.0f) < 0.001f);
+
+  // When mod 1 is checked next, its only datapoint is cached UNSUPPORTED so mod 1 is skipped and mod 2 (0x400) runs!
+  uart.tx_frames.clear();
+  g_mock_millis = 9000;
+  eco.loop();
+  EXPECT(uart.tx_frames.size() == 1);
+  EXPECT(uart.tx_frames[0][2] == 0x04 && uart.tx_frames[0][3] == 0x00);
+  EXPECT(read_names(uart.tx_frames[0]) == std::vector<std::string>({"FILTUSED"}));
+  g_mock_millis = 9020;
+  uart.feed_rx(build_frame(0x340, 0x400, 6, make_class2_float_item(46.0f)));
+  eco.loop();
+
+  // 3) Write guard still refuses writes to cached UNSUPPORTED FILTUSED on 0x380.
+  uart.tx_frames.clear();
+  eco.set_float_datapoint_value("FILTUSED", 10.0f, 0x380);
+  g_mock_millis = 9200;
+  eco.loop();
+  EXPECT(uart.tx_frames.empty());
+
+  // 4) Explicit homeassistant_read still queries the MCU live; if MCU now returns FLOAT, periodic polling resumes!
+  uart.on_tx = [&](const std::vector<uint8_t> &frame) {
+    if (frame.size() >= 16 && frame[13] == 30) {
+      g_mock_millis += 20;
+      uart.feed_rx(build_frame(0x340, 0x380, 6, make_class2_float_item(25.0f)));
+    }
+  };
+  auto live_res = eco.homeassistant_read("FILTUSED", 0x380);
+  uart.on_tx = nullptr;
+  EXPECT(live_res["type"] == "FLOAT");
+  EXPECT(std::fabs(filt_380_val - 25.0f) < 0.001f);
+
+  // Next periodic poll of mod 0 includes both SPT and FILTUSED again!
+  uart.tx_frames.clear();
+  g_mock_millis = 14000;
+  eco.loop();
+  EXPECT(uart.tx_frames.size() == 1);
+  EXPECT(read_names(uart.tx_frames[0]) == std::vector<std::string>({"SPT", "FILTUSED"}));
+  g_mock_millis = 14020;
+  uart.feed_rx(
+      build_frame(0x340, 0x380, 6, concat_items({make_class2_float_item(72.0f), make_class2_float_item(26.0f)})));
+  eco.loop();
+  EXPECT(std::fabs(filt_380_val - 26.0f) < 0.001f);
+
+  // 5) MCU disconnect timeout (>20000ms without valid RX) clears cached UNSUPPORTED so ODU_LOCK is re-probed!
+  uart.tx_frames.clear();
+  g_mock_millis = 36000;
+  eco.loop();
+  // mod 1 (ODU_LOCK) was due and cleared on disconnect; poll through all due mods and confirm ODU_LOCK is queried.
+  bool saw_odu_lock = false;
+  for (int i = 0; i < 4; i++) {
+    for (const auto &f : uart.tx_frames) {
+      if (read_names(f) == std::vector<std::string>({"ODU_LOCK"})) {
+        saw_odu_lock = true;
+      }
+    }
+    if (saw_odu_lock) {
+      break;
+    }
+    uart.tx_frames.clear();
+    g_mock_millis += 2500;
+    eco.loop();
+  }
+  EXPECT(saw_odu_lock);
+}
+
 }  // namespace
 
 int main() {
@@ -2586,6 +2744,7 @@ int main() {
   test_mcu_connected_echo_window_and_rx_diagnostics();
   test_class1_non_raw_responses_and_len_hi_check();
   test_enum_num_datapoint_support();
+  test_skip_unsupported_periodic_polling();
   std::cout << "\nAll EcoNet C++ unit tests passed!\n";
   return 0;
 }
