@@ -413,6 +413,28 @@ sensor:
     icon: "mdi:sun-snowflake-variant"
     filters:
       - delta: 0.9
+  - platform: econet
+    name: "Furnace Blower Power"
+    id: furnace_blower_power
+    sensor_datapoint: BLWRWATT
+    src_address: ${thermostat_address}
+    request_mod: 4
+    unit_of_measurement: "W"
+    accuracy_decimals: 0
+    device_class: "power"
+    state_class: "measurement"
+    entity_category: "diagnostic"
+
+binary_sensor:
+  - platform: econet
+    name: "Furnace Flame Detected"
+    id: furnace_flame_detected
+    sensor_datapoint: FLAMEPRS
+    src_address: ${thermostat_address}
+    request_mod: 4
+    device_class: "heat"
+    icon: "mdi:fire"
+    entity_category: "diagnostic"
 
 text_sensor:
   - platform: template
@@ -434,6 +456,31 @@ text_sensor:
     name: "Furnace SW Version 2"
     id: furnace_sw2
     icon: "mdi:information-box"
+    entity_category: "diagnostic"
+    disabled_by_default: true
+  - platform: econet
+    name: "Furnace Flame Strength"
+    id: furnace_flame_strength
+    sensor_datapoint: STRENGTH
+    src_address: ${thermostat_address}
+    request_mod: 4
+    icon: "mdi:fire"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "Furnace Inducer State"
+    id: furnace_inducer_state
+    sensor_datapoint: INDSTATE
+    src_address: ${thermostat_address}
+    request_mod: 4
+    icon: "mdi:fan"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "Furnace Gas Control State"
+    id: furnace_gas_control_state
+    sensor_datapoint: GASSTATE
+    src_address: ${thermostat_address}
+    request_mod: 4
+    icon: "mdi:gas-burner"
     entity_category: "diagnostic"
     disabled_by_default: true
 
