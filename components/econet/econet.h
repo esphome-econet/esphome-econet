@@ -91,6 +91,7 @@ enum class EconetDatapointType : uint8_t {
   FLOAT = 0,
   TEXT = 1,
   ENUM_TEXT = 2,
+  ENUM_NUM = 3,
   RAW = 4,
   UNSUPPORTED = 21,
 };
@@ -112,6 +113,7 @@ inline bool operator==(const EconetDatapoint &lhs, const EconetDatapoint &rhs) {
   }
   switch (lhs.type) {
     case EconetDatapointType::FLOAT:
+    case EconetDatapointType::ENUM_NUM:
       return lhs.value_float == rhs.value_float || (std::isnan(lhs.value_float) && std::isnan(rhs.value_float));
     case EconetDatapointType::TEXT:
       return lhs.value_string == rhs.value_string;

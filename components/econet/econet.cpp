@@ -56,6 +56,7 @@ static const uint8_t COMMAND_POS = 13;
 static const uint8_t OBJ_NAME_POS = 6;
 static const uint8_t WRITE_DATA_POS = OBJ_NAME_POS + OBJ_NAME_SIZE;
 static const uint8_t FLOAT_SIZE = sizeof(float);
+static const uint8_t ENUM_NUM_STEP_SIZE = sizeof(uint16_t);
 // Class 2 responses strip the 8-byte min/max float range from Class 1 PropType=1 responses.
 static const uint8_t CLASS2_HEADER_SIZE = 3;
 static const uint8_t CLASS1_HEADER_SIZE = 11;
@@ -247,6 +248,10 @@ void Econet::dump_config() {
       case EconetDatapointType::ENUM_TEXT:
         ESP_LOGCONFIG(TAG, "  Datapoint %s (0x%lx): enum value (value: %u : %s)", entry.id.name.c_str(),
                       (unsigned long) entry.id.address, entry.data.value_enum, entry.data.value_string.c_str());
+        break;
+      case EconetDatapointType::ENUM_NUM:
+        ESP_LOGCONFIG(TAG, "  Datapoint %s (0x%lx): enum_num value (value: %f)", entry.id.name.c_str(),
+                      (unsigned long) entry.id.address, entry.data.value_float);
         break;
       case EconetDatapointType::RAW:
         log_raw_config(entry.id.name.c_str(), entry.id.address, entry.data.value_raw);
@@ -652,6 +657,7 @@ void Econet::parse_message_(const uint8_t *b, bool is_tx) {
       switch (EconetDatapointType(pdata[2] & 0x7F)) {
         case EconetDatapointType::FLOAT:
         case EconetDatapointType::ENUM_TEXT:
+        case EconetDatapointType::ENUM_NUM:
           if (data_len == WRITE_DATA_POS + FLOAT_SIZE) {
             float item_value = bytes_to_float(pdata + WRITE_DATA_POS);
             ESP_LOGV(TAG, "  %s: %f", item_name, item_value);
@@ -809,6 +815,28 @@ void Econet::handle_response_(const EconetDatapointID &datapoint_id, const uint8
                                                           .value_enum = item_value,
                                                           .type = item_type,
                                                           .has_enum_text = true});
+      return;
+    }
+    case EconetDatapointType::ENUM_NUM: {
+      if (len < header_len + FLOAT_SIZE + ENUM_NUM_STEP_SIZE) {
+        ESP_LOGE(TAG, "Expected len of at least %u but was %u for %s", header_len + FLOAT_SIZE + ENUM_NUM_STEP_SIZE,
+                 len, datapoint_id.name.c_str());
+        return;
+      }
+      p += header_len;
+      len -= header_len;
+      if (len != FLOAT_SIZE + ENUM_NUM_STEP_SIZE) {
+        ESP_LOGE(TAG, "Expected len of %u but was %u for %s", FLOAT_SIZE + ENUM_NUM_STEP_SIZE, len,
+                 datapoint_id.name.c_str());
+        return;
+      }
+      float item_value = bytes_to_float(p);
+      uint16_t step = (static_cast<uint16_t>(p[FLOAT_SIZE]) << 8) | p[FLOAT_SIZE + 1];
+      ESP_LOGV(TAG, "  %s : %f (step %u)", datapoint_id.name.c_str(), item_value, step);
+      (void) step;
+      this->send_datapoint_(
+          datapoint_id,
+          EconetDatapoint{.value_raw = {}, .value_string = "", .value_float = item_value, .type = item_type});
       return;
     }
     case EconetDatapointType::RAW: {
@@ -1290,12 +1318,14 @@ void Econet::set_enum_datapoint_value(const DatapointName &datapoint_id, uint8_t
 }
 
 void Econet::set_datapoint_(const EconetDatapointID &datapoint_id, const EconetDatapoint &value) {
-  if (value.type != EconetDatapointType::FLOAT && value.type != EconetDatapointType::ENUM_TEXT) {
+  if (value.type != EconetDatapointType::FLOAT && value.type != EconetDatapointType::ENUM_TEXT &&
+      value.type != EconetDatapointType::ENUM_NUM) {
     ESP_LOGW(TAG, "Unexpected write type %u for datapoint %s", static_cast<uint8_t>(value.type),
              datapoint_id.name.c_str());
     return;
   }
-  if (value.type == EconetDatapointType::FLOAT && !std::isfinite(value.value_float)) {
+  if ((value.type == EconetDatapointType::FLOAT || value.type == EconetDatapointType::ENUM_NUM) &&
+      !std::isfinite(value.value_float)) {
     ESP_LOGW(TAG, "Refusing to queue non-finite float write for datapoint %s", datapoint_id.name.c_str());
     return;
   }
@@ -1340,8 +1370,14 @@ void Econet::set_datapoint_(const EconetDatapointID &datapoint_id, const EconetD
       return;
     }
     if (old_value.type != resolved_value.type) {
-      ESP_LOGE(TAG, "Attempt to set datapoint %s with incorrect type", datapoint_id.name.c_str());
-      return;
+      // Allow writing ENUM_NUM datapoints through the float write API (matching firmware, which
+      // accepts FLOAT or ENUM_NUM wire types with a 4-byte IEEE-754 float payload).
+      if (old_value.type == EconetDatapointType::ENUM_NUM && resolved_value.type == EconetDatapointType::FLOAT) {
+        resolved_value.type = EconetDatapointType::ENUM_NUM;
+      } else {
+        ESP_LOGE(TAG, "Attempt to set datapoint %s with incorrect type", datapoint_id.name.c_str());
+        return;
+      }
     }
     if (specific_it->from_mcu && old_value == resolved_value && pw_it == this->pending_writes_.end()) {
       ESP_LOGV(TAG, "Not setting unchanged value for datapoint %s", datapoint_id.name.c_str());
@@ -1543,8 +1579,9 @@ std::map<std::string, std::string> Econet::homeassistant_read(const std::string 
     const EconetDatapoint &dp = this->pending_read_result_;
     data["datapoint_id"] = dp_name.c_str();
     switch (dp.type) {
-      case EconetDatapointType::FLOAT: {
-        data["type"] = "FLOAT";
+      case EconetDatapointType::FLOAT:
+      case EconetDatapointType::ENUM_NUM: {
+        data["type"] = dp.type == EconetDatapointType::ENUM_NUM ? "ENUM_NUM" : "FLOAT";
         char buf[32];
         snprintf(buf, sizeof(buf), "%.7g", dp.value_float);
         data["value"] = buf;

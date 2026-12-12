@@ -93,6 +93,20 @@ std::vector<uint8_t> make_class2_enum_item(uint8_t enum_val, const std::string &
   return make_class2_item(body);
 }
 
+std::vector<uint8_t> make_class2_enum_num_item(float v, uint16_t step) {
+  auto fb = float_be(v);
+  std::vector<uint8_t> body = {0x83,
+                               0x00,
+                               0x00,
+                               fb[0],
+                               fb[1],
+                               fb[2],
+                               fb[3],
+                               static_cast<uint8_t>((step >> 8) & 0xFF),
+                               static_cast<uint8_t>(step & 0xFF)};
+  return make_class2_item(body);
+}
+
 std::vector<uint8_t> make_class2_unsupported_item() {
   return make_class2_item({static_cast<uint8_t>(0x80 | 21), 0x00, 0x00});
 }
@@ -2452,6 +2466,106 @@ void test_class1_non_raw_responses_and_len_hi_check() {
   }
 }
 
+void test_enum_num_datapoint_support() {
+  std::cout << "[TEST] ENUM_NUM (0x83) read/write support for EconetSensor, EconetNumber, and HA actions...\n";
+  g_mock_millis = 1000;
+  uart::MockUART uart;
+  TestableEconet eco;
+  eco.set_uart_parent(&uart);
+  eco.set_update_interval(30000);
+  eco.set_src_address(0x340);
+  eco.set_dst_address(0x380);
+
+  EconetSensor delay_sensor;
+  delay_sensor.set_econet_parent(&eco);
+  delay_sensor.set_sensor_id("FURNBLOD");
+  delay_sensor.set_request_mod(-1);
+  delay_sensor.set_src_adr(0x380);
+
+  EconetNumber delay_number;
+  delay_number.set_econet_parent(&eco);
+  delay_number.set_number_id("FURNBLOD");
+  delay_number.set_request_mod(-1);
+  delay_number.set_src_adr(0x380);
+
+  eco.setup();
+  delay_sensor.setup();
+  delay_number.setup();
+
+  // 1) Malformed ENUM_NUM (missing 2-byte step) is rejected cleanly.
+  uart.feed_rx(build_frame(0x380, 0x680, 30, make_read_class2_payload({"FURNBLOD"})));
+  uart.feed_rx(build_frame(0x680, 0x380, 6, make_class2_item({0x83, 0x00, 0x00, 0x42, 0xB4, 0x00, 0x00})));
+  eco.loop();
+  EXPECT(!delay_sensor.has_state());
+  EXPECT(!delay_number.has_state());
+
+  // 2) Valid Class 2 ENUM_NUM (FURNBLOD = 90.0s, step 30 -> 09.83.00.00.42.B4.00.00.00.1E).
+  g_mock_millis += 20;
+  uart.feed_rx(build_frame(0x380, 0x680, 30, make_read_class2_payload({"FURNBLOD"})));
+  uart.feed_rx(build_frame(0x680, 0x380, 6, make_class2_enum_num_item(90.0f, 30)));
+  eco.loop();
+  EXPECT(delay_sensor.has_state() && delay_sensor.state == 90.0f);
+  EXPECT(delay_number.has_state() && delay_number.state == 90.0f);
+
+  // 3) Writing via EconetNumber sends WRITE_COMMAND with DataType=3 (ENUM_NUM) and 4-byte float BE.
+  uart.tx_frames.clear();
+  delay_number.set(120.0f);
+  g_mock_millis += 200;
+  eco.loop();
+  EXPECT(uart.tx_frames.size() == 1);
+  const auto &tx = uart.tx_frames[0];
+  EXPECT(tx[13] == 31);                                                   // WRITE_COMMAND
+  EXPECT(tx[14] == 1 && tx[15] == 1);                                     // Class 1, PropType 1
+  EXPECT(tx[16] == static_cast<uint8_t>(EconetDatapointType::ENUM_NUM));  // DataType = 3
+  EXPECT(tx[17] == 1);                                                    // Priority = 1
+  auto expected_120 = float_be(120.0f);
+  EXPECT(tx[28] == expected_120[0] && tx[29] == expected_120[1] && tx[30] == expected_120[2] &&
+         tx[31] == expected_120[3]);
+
+  // 4) Unchanged write after MCU reports 120.0 is deduplicated.
+  uart.tx_frames.clear();
+  g_mock_millis += 20;
+  uart.feed_rx(build_frame(0x380, 0x680, 30, make_read_class2_payload({"FURNBLOD"})));
+  uart.feed_rx(build_frame(0x680, 0x380, 6, make_class2_enum_num_item(120.0f, 30)));
+  eco.loop();
+  delay_number.set(120.0f);
+  g_mock_millis += 200;
+  eco.loop();
+  EXPECT(uart.tx_frames.empty());
+
+  // 5) homeassistant_write(float) works on cached ENUM_NUM and preserves wire type 3.
+  eco.homeassistant_write("FURNBLOD", 150.0f, 0x380);
+  g_mock_millis += 200;
+  eco.loop();
+  EXPECT(uart.tx_frames.size() == 1);
+  EXPECT(uart.tx_frames[0][16] == static_cast<uint8_t>(EconetDatapointType::ENUM_NUM));
+
+  // 6) homeassistant_read returns type="ENUM_NUM" and formatted float value.
+  uart.on_tx = [&](const std::vector<uint8_t> &frame) {
+    if (frame.size() >= 16 && frame[13] == 30) {
+      g_mock_millis += 20;
+      uart.feed_rx(build_frame(0x340, 0x380, 6, make_class2_enum_num_item(180.0f, 30)));
+    }
+  };
+  auto res = eco.homeassistant_read("FURNBLOD", 0x380);
+  uart.on_tx = nullptr;
+  EXPECT(res["type"] == "ENUM_NUM");
+  EXPECT(res["value"] == "180");
+
+  // 7) Snooped Class 1 PropType=1 ENUM_NUM (11-byte header + 4-byte float + 2-byte step = 17 bytes).
+  auto c1_ack = make_class1_header(0x83, 90.0f, 180.0f);
+  auto fb_150 = float_be(150.0f);
+  c1_ack.insert(c1_ack.end(), fb_150.begin(), fb_150.end());
+  c1_ack.push_back(0x00);
+  c1_ack.push_back(0x1E);  // step = 30
+  g_mock_millis += 20;
+  uart.feed_rx(build_frame(0x380, 0x680, 30, make_read_class1_payload("FURNBLOD")));
+  uart.feed_rx(build_frame(0x680, 0x380, 6, c1_ack));
+  eco.loop();
+  EXPECT(delay_sensor.state == 150.0f);
+  EXPECT(delay_number.state == 150.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -2471,6 +2585,7 @@ int main() {
   test_boot_polling_recovery_pre_tx_parse_and_zero_copy_rx();
   test_mcu_connected_echo_window_and_rx_diagnostics();
   test_class1_non_raw_responses_and_len_hi_check();
+  test_enum_num_datapoint_support();
   std::cout << "\nAll EcoNet C++ unit tests passed!\n";
   return 0;
 }

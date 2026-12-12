@@ -13,7 +13,7 @@ void EconetNumber::setup() {
       this->number_id_, this->request_mod_, this->request_once_,
       [this](const EconetDatapoint &datapoint) {
         this->type_ = datapoint.type;
-        if (datapoint.type == EconetDatapointType::FLOAT) {
+        if (datapoint.type == EconetDatapointType::FLOAT || datapoint.type == EconetDatapointType::ENUM_NUM) {
           ESP_LOGV(TAG, "MCU reported number %s is: %f", this->number_id_, datapoint.value_float);
           this->publish_state(datapoint.value_float);
         } else if (datapoint.type == EconetDatapointType::ENUM_TEXT) {
@@ -33,7 +33,7 @@ void EconetNumber::control(float value) {
     return;
   }
   ESP_LOGV(TAG, "Setting number %s: %f", this->number_id_, value);
-  if (this->type_ == EconetDatapointType::FLOAT) {
+  if (this->type_ == EconetDatapointType::FLOAT || this->type_ == EconetDatapointType::ENUM_NUM) {
     this->parent_->set_float_datapoint_value(this->number_id_, value, this->src_adr_);
   } else if (this->type_ == EconetDatapointType::ENUM_TEXT) {
     // The datapoint carries a uint8_t. Round rather than truncate, and clamp: min_value or
