@@ -204,7 +204,7 @@ number:
   - platform: econet
     name: "Furnace Blower Off Delay"
     id: furnace_blower_off_delay
-    number_datapoint: FCHTBLOD
+    number_datapoint: FURNBLOD
     src_address: ${thermostat_address}
     min_value: 90
     max_value: 180
