@@ -50,11 +50,15 @@ static void add_saturating(uint32_t &counter, uint32_t delta) {
 static const uint8_t DST_ADR_POS = 0;
 static const uint8_t SRC_ADR_POS = 5;
 static const uint8_t LEN_POS = 10;
+static const uint8_t LEN_HI_POS = 11;
 static const uint8_t COMMAND_POS = 13;
 
 static const uint8_t OBJ_NAME_POS = 6;
 static const uint8_t WRITE_DATA_POS = OBJ_NAME_POS + OBJ_NAME_SIZE;
 static const uint8_t FLOAT_SIZE = sizeof(float);
+// Class 2 responses strip the 8-byte min/max float range from Class 1 PropType=1 responses.
+static const uint8_t CLASS2_HEADER_SIZE = 3;
+static const uint8_t CLASS1_HEADER_SIZE = 11;
 
 static const uint8_t MSG_HEADER_SIZE = 14;
 static const uint8_t MSG_CRC_SIZE = 2;
@@ -581,7 +585,7 @@ void Econet::parse_message_(const uint8_t *b, bool is_tx) {
           if (was_our_read) {
             this->mark_our_read_answered_(src_adr, answered_mod, answered_continuation);
           }
-          this->handle_response_(EconetDatapointID{.name = obj_name, .address = src_adr}, pdata, data_len);
+          this->handle_response_(EconetDatapointID{.name = obj_name, .address = src_adr}, pdata, data_len, true);
         }
       } else if (req_type == 2) {
         // 1st pass to validate response and avoid any buffer over-read
@@ -669,8 +673,8 @@ void Econet::parse_message_(const uint8_t *b, bool is_tx) {
       }
     } else if (type == 7) {
       if (data_len >= 10) {
-        ESP_LOGV(TAG, "  DateTime: %04d/%02d/%02d %02d:%02d:%02d.%02d", pdata[9] | pdata[8] << 8, pdata[7], pdata[6],
-                 pdata[5], pdata[4], pdata[3], pdata[2]);
+        ESP_LOGV(TAG, "  DateTime: %04d/%02d/%02d %02d:%02d:%02d (wday=%u)", pdata[9] | (pdata[8] << 8), pdata[7],
+                 pdata[6], pdata[5], pdata[4], pdata[3], pdata[2]);
       }
     } else if (type == 9) {
       const bool dst_adr_unanswered =
@@ -705,6 +709,9 @@ void Econet::parse_message_(const uint8_t *b, bool is_tx) {
       }
     }
   } else if (command == NAK) {
+    if (data_len >= 1) {
+      ESP_LOGD(TAG, "  NAK error code: %u", pdata[0]);
+    }
     if (this->read_req_.awaiting_res && this->read_req_.dst_adr == src_adr && this->read_req_.src_adr == dst_adr) {
       const bool was_our_read = this->read_req_.from_us;
       const int8_t answered_mod = this->read_req_.request_mod;
@@ -731,12 +738,14 @@ void Econet::parse_message_(const uint8_t *b, bool is_tx) {
 }
 
 // len comes from p[-1] (Class 2) or data_len (Class 1). The caller ensures there won't be any buffer over-read.
-// type is at p[0]. If it's a supported non-raw type there are always 3 bytes: 0x80, 0x00, 0x00 followed by actual data.
-// For FLOAT it's 4 bytes.
+// type is at p[0]. Supported non-RAW types start with a 3-byte header [type, prio<<4, status] in Class 2 responses,
+// or an 11-byte header [type, prio<<4, status, min(4), max(4)] in Class 1 PropType=1 responses.
+// For FLOAT it's 4 bytes (big-endian IEEE-754).
 // For TEXT it's some predefined number of bytes depending on the requested object padded with trailing whitespace.
 // For ENUM_TEXT it's 1 byte for the enum value, followed by one byte for the length of the enum text, and finally
 // followed by the bytes of the enum text padded with trailing whitespace.
-void Econet::handle_response_(const EconetDatapointID &datapoint_id, const uint8_t *p, uint8_t len) {
+// For RAW the full payload (including header bytes) is passed through unchanged for existing listener compatibility.
+void Econet::handle_response_(const EconetDatapointID &datapoint_id, const uint8_t *p, uint8_t len, bool is_class1) {
   if (datapoint_id.name.empty()) {
     return;
   }
@@ -744,17 +753,19 @@ void Econet::handle_response_(const EconetDatapointID &datapoint_id, const uint8
     ESP_LOGE(TAG, "Response too short for %s", datapoint_id.name.c_str());
     return;
   }
+  const uint8_t header_len = is_class1 ? CLASS1_HEADER_SIZE : CLASS2_HEADER_SIZE;
   EconetDatapointType item_type = EconetDatapointType(p[0] & 0x7F);
   switch (item_type) {
     case EconetDatapointType::FLOAT: {
-      if (len < 3 + FLOAT_SIZE) {
-        ESP_LOGE(TAG, "Expected len of at least %d but was %d for %s", 3 + FLOAT_SIZE, len, datapoint_id.name.c_str());
+      if (len < header_len + FLOAT_SIZE) {
+        ESP_LOGE(TAG, "Expected len of at least %u but was %u for %s", header_len + FLOAT_SIZE, len,
+                 datapoint_id.name.c_str());
         return;
       }
-      p += 3;
-      len -= 3;
+      p += header_len;
+      len -= header_len;
       if (len != FLOAT_SIZE) {
-        ESP_LOGE(TAG, "Expected len of %d but was %d for %s", FLOAT_SIZE, len, datapoint_id.name.c_str());
+        ESP_LOGE(TAG, "Expected len of %u but was %u for %s", FLOAT_SIZE, len, datapoint_id.name.c_str());
         return;
       }
       float item_value = bytes_to_float(p);
@@ -765,12 +776,12 @@ void Econet::handle_response_(const EconetDatapointID &datapoint_id, const uint8
       return;
     }
     case EconetDatapointType::TEXT: {
-      if (len < 3) {
-        ESP_LOGE(TAG, "Expected len of at least 3 but was %d for %s", len, datapoint_id.name.c_str());
+      if (len < header_len) {
+        ESP_LOGE(TAG, "Expected len of at least %u but was %u for %s", header_len, len, datapoint_id.name.c_str());
         return;
       }
-      p += 3;
-      len -= 3;
+      p += header_len;
+      len -= header_len;
       std::string s = trim_trailing_whitespace((const char *) p, len);
       ESP_LOGV(TAG, "  %s : (%s)", datapoint_id.name.c_str(), s.c_str());
       this->send_datapoint_(
@@ -779,12 +790,12 @@ void Econet::handle_response_(const EconetDatapointID &datapoint_id, const uint8
       return;
     }
     case EconetDatapointType::ENUM_TEXT: {
-      if (len < 5) {
-        ESP_LOGE(TAG, "Expected len of at least 5 but was %d for %s", len, datapoint_id.name.c_str());
+      if (len < header_len + 2) {
+        ESP_LOGE(TAG, "Expected len of at least %u but was %u for %s", header_len + 2, len, datapoint_id.name.c_str());
         return;
       }
-      p += 3;
-      len -= 3;
+      p += header_len;
+      len -= header_len;
       uint8_t item_value = p[0];
       uint8_t item_text_len = p[1];
       if (item_text_len != len - 2) {
@@ -825,7 +836,8 @@ void Econet::advance_to_next_sync_() {
   size_t next_start = 1;
   while (next_start < this->rx_message_.size()) {
     if (this->rx_message_[next_start] == 0x80 &&
-        (next_start + SRC_ADR_POS >= this->rx_message_.size() || this->rx_message_[next_start + SRC_ADR_POS] == 0x80)) {
+        (next_start + SRC_ADR_POS >= this->rx_message_.size() || this->rx_message_[next_start + SRC_ADR_POS] == 0x80) &&
+        (next_start + LEN_HI_POS >= this->rx_message_.size() || this->rx_message_[next_start + LEN_HI_POS] == 0)) {
       break;
     }
     next_start++;
@@ -842,11 +854,12 @@ void Econet::advance_to_next_sync_() {
 void Econet::drain_rx_frames_(bool timeout_flush) {
   while (!this->rx_message_.empty()) {
     if (this->rx_message_[DST_ADR_POS] != 0x80 ||
-        (this->rx_message_.size() > SRC_ADR_POS && this->rx_message_[SRC_ADR_POS] != 0x80)) {
+        (this->rx_message_.size() > SRC_ADR_POS && this->rx_message_[SRC_ADR_POS] != 0x80) ||
+        (this->rx_message_.size() > LEN_HI_POS && this->rx_message_[LEN_HI_POS] != 0)) {
       this->advance_to_next_sync_();
       continue;
     }
-    if (this->rx_message_.size() <= LEN_POS) {
+    if (this->rx_message_.size() <= LEN_HI_POS) {
       if (timeout_flush) {
         this->rx_message_.clear();
       }
