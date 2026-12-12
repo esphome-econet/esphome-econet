@@ -249,6 +249,8 @@ class Econet : public Component, public uart::UARTDevice {
   bool is_request_once_(const DatapointName &name, uint32_t address) const;
   bool is_raw_datapoint_(const DatapointName &name, uint32_t address) const;
   bool is_cached_from_mcu_(const DatapointName &name, uint32_t address) const;
+  bool is_cached_unsupported_(const DatapointName &name, uint32_t address) const;
+  void clear_unsupported_datapoints_();
   void write_value_(const DatapointName &object, EconetDatapointType type, float value, uint32_t address = 0);
 
   void update_min_read_delay_() {
