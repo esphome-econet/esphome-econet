@@ -109,6 +109,7 @@ sensor:
     device_class: "temperature"
     state_class: "measurement"
     entity_category: "diagnostic"
+    disabled_by_default: true
   - platform: econet
     name: "Thermostat Outdoor Humidity"
     id: thermostat_outdoor_humidity
@@ -120,6 +121,7 @@ sensor:
     device_class: "humidity"
     state_class: "measurement"
     entity_category: "diagnostic"
+    disabled_by_default: true
   - platform: econet
     name: "Filter Used"
     id: filter_used
@@ -132,7 +134,7 @@ sensor:
     state_class: "measurement"
     entity_category: "diagnostic"
   - platform: econet
-    name: "Lifetime Energy"
+    name: "Total Lifetime Energy"
     id: lifetime_energy
     sensor_datapoint: KWH_LIFE
     src_address: ${thermostat_address}
@@ -140,18 +142,6 @@ sensor:
     unit_of_measurement: "kWh"
     accuracy_decimals: 1
     device_class: "energy"
-    state_class: "total_increasing"
-    entity_category: "diagnostic"
-    disabled_by_default: true
-  - platform: econet
-    name: "Lifetime Gas Used"
-    id: lifetime_gas_used
-    sensor_datapoint: GAS_USED
-    src_address: ${thermostat_address}
-    request_mod: 3
-    unit_of_measurement: "ft³"
-    accuracy_decimals: 1
-    device_class: "gas"
     state_class: "total_increasing"
     entity_category: "diagnostic"
     disabled_by_default: true

@@ -424,6 +424,18 @@ sensor:
     device_class: "power"
     state_class: "measurement"
     entity_category: "diagnostic"
+  - platform: econet
+    name: "Lifetime Gas Used"
+    id: lifetime_gas_used
+    sensor_datapoint: GAS_USED
+    src_address: ${thermostat_address}
+    request_mod: 4
+    unit_of_measurement: "ft³"
+    accuracy_decimals: 1
+    device_class: "gas"
+    state_class: "total_increasing"
+    entity_category: "diagnostic"
+    disabled_by_default: true
 
 binary_sensor:
   - platform: econet
