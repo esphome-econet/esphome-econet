@@ -40,6 +40,30 @@ sensor:
     device_class: "power"
     state_class: "measurement"
     entity_category: "diagnostic"
+  - platform: econet
+    name: "Air Handler Expansion Valve Superheat"
+    id: ahu_expansion_valve_superheat
+    sensor_datapoint: EXVSUPEA
+    src_address: ${thermostat_address}
+    request_mod: 3
+    unit_of_measurement: "°F"
+    accuracy_decimals: 1
+    device_class: "temperature_delta"
+    state_class: "measurement"
+    entity_category: "diagnostic"
+    disabled_by_default: true
+  - platform: econet
+    name: "Air Handler Expansion Valve Superheat Setpoint"
+    id: ahu_expansion_valve_superheat_setpoint
+    sensor_datapoint: EXVISHSP
+    src_address: ${thermostat_address}
+    request_mod: 3
+    unit_of_measurement: "°F"
+    accuracy_decimals: 1
+    device_class: "temperature_delta"
+    state_class: "measurement"
+    entity_category: "diagnostic"
+    disabled_by_default: true
 
 binary_sensor:
   - platform: econet
@@ -58,3 +82,21 @@ binary_sensor:
     icon: "mdi:heating-coil"
     entity_category: "diagnostic"
     disabled_by_default: true
+  - platform: econet
+    name: "Air Handler ECM Cut Back"
+    id: ecm_cut_back
+    sensor_datapoint: CUT_BACK
+    src_address: ${thermostat_address}
+    request_mod: 3
+    device_class: "problem"
+    entity_category: "diagnostic"
+
+text_sensor:
+  - platform: econet
+    name: "Electric Heat Command"
+    id: electric_heat_command
+    sensor_datapoint: EHEATCMD
+    src_address: ${thermostat_address}
+    request_mod: 3
+    icon: "mdi:heating-coil"
+    entity_category: "diagnostic"

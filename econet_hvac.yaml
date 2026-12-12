@@ -19,7 +19,7 @@ climate:
     name: "HVAC"
     visual:
       min_temperature: "50 °F"
-      max_temperature: "90 °F"
+      max_temperature: "92 °F"
       temperature_step:
         target_temperature: "0.5 °F"
         current_temperature: "0.1 °F"
@@ -98,6 +98,63 @@ sensor:
     accuracy_decimals: 1
     device_class: "humidity"
     state_class: "measurement"
+  - platform: econet
+    name: "Thermostat Outdoor Air Temperature"
+    id: thermostat_outdoor_air_temperature
+    sensor_datapoint: OAT_TEMP
+    src_address: ${thermostat_address}
+    request_mod: 3
+    unit_of_measurement: "°F"
+    accuracy_decimals: 1
+    device_class: "temperature"
+    state_class: "measurement"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "Thermostat Outdoor Humidity"
+    id: thermostat_outdoor_humidity
+    sensor_datapoint: RELH_OUT
+    src_address: ${thermostat_address}
+    request_mod: 3
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    device_class: "humidity"
+    state_class: "measurement"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "Filter Used"
+    id: filter_used
+    sensor_datapoint: FILTUSED
+    src_address: ${thermostat_address}
+    request_mod: 3
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    icon: "mdi:air-filter"
+    state_class: "measurement"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "Lifetime Energy"
+    id: lifetime_energy
+    sensor_datapoint: KWH_LIFE
+    src_address: ${thermostat_address}
+    request_mod: 3
+    unit_of_measurement: "kWh"
+    accuracy_decimals: 1
+    device_class: "energy"
+    state_class: "total_increasing"
+    entity_category: "diagnostic"
+    disabled_by_default: true
+  - platform: econet
+    name: "Lifetime Gas Used"
+    id: lifetime_gas_used
+    sensor_datapoint: GAS_USED
+    src_address: ${thermostat_address}
+    request_mod: 3
+    unit_of_measurement: "ft³"
+    accuracy_decimals: 1
+    device_class: "gas"
+    state_class: "total_increasing"
+    entity_category: "diagnostic"
+    disabled_by_default: true
 
 text_sensor:
   - platform: econet
@@ -123,6 +180,66 @@ text_sensor:
     request_mod: none
     icon: "mdi:information-box"
     entity_category: "diagnostic"
+  - platform: econet
+    name: "Equipment Status"
+    id: equipment_status
+    sensor_datapoint: EOS_TEXT
+    src_address: ${thermostat_address}
+    request_mod: 3
+    icon: "mdi:information-outline"
+    entity_category: "diagnostic"
+
+binary_sensor:
+  - platform: econet
+    name: "Dehumidifying"
+    id: dehumidifying
+    sensor_datapoint: DHUMFLAG
+    src_address: ${thermostat_address}
+    request_mod: 3
+    icon: "mdi:water-minus"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "Humidifier Relay"
+    id: humidifier_relay
+    sensor_datapoint: HUM_RELY
+    src_address: ${thermostat_address}
+    request_mod: 3
+    device_class: "running"
+    icon: "mdi:air-humidifier"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "Smart Recovery Active"
+    id: smart_recovery_active
+    sensor_datapoint: SRACTIVE
+    src_address: ${thermostat_address}
+    request_mod: 3
+    device_class: "running"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "Vacation Active"
+    id: vacation_active
+    sensor_datapoint: VACSTATE
+    src_address: ${thermostat_address}
+    request_mod: 3
+    icon: "mdi:bag-suitcase"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "Thermostat Motion"
+    id: thermostat_motion
+    sensor_datapoint: MOTION
+    src_address: ${thermostat_address}
+    request_mod: 3
+    device_class: "motion"
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "Refrigerant Leak Detected"
+    id: refrigerant_leak_detected
+    sensor_datapoint: REFRIGLK
+    src_address: ${thermostat_address}
+    request_mod: 3
+    device_class: "problem"
+    entity_category: "diagnostic"
+    disabled_by_default: true
 
 select:
   - platform: "econet"
@@ -179,6 +296,18 @@ select:
     icon: "mdi:network-strength-2"
     entity_category: "config"
     request_mod: 9
+  - platform: "econet"
+    name: "Vacation Mode"
+    id: vacation_mode
+    enum_datapoint: VACA_NET
+    src_address: ${thermostat_address}
+    options:
+      0: "Off"
+      1: "Timed"
+      2: "Permanent"
+    icon: "mdi:bag-suitcase"
+    entity_category: "config"
+    request_mod: 9
 
 number:
   - platform: econet
@@ -205,6 +334,32 @@ number:
     icon: "mdi:skew-more"
     entity_category: "config"
     request_mod: 9
+  - platform: econet
+    name: "Humidification Set Point"
+    id: humidify_setpoint
+    number_datapoint: HUMDSETP
+    src_address: ${thermostat_address}
+    min_value: 15
+    max_value: 46
+    step: 1
+    unit_of_measurement: "%"
+    mode: "slider"
+    icon: "mdi:air-humidifier"
+    entity_category: "config"
+    request_mod: 9
+  - platform: econet
+    name: "Dehumidification Over-Cool"
+    id: dehumidification_overcool
+    number_datapoint: DHUM_OCL
+    src_address: ${thermostat_address}
+    min_value: 0
+    max_value: 5
+    step: 0.5
+    unit_of_measurement: "°F"
+    mode: "slider"
+    icon: "mdi:snowflake-thermometer"
+    entity_category: "config"
+    request_mod: 9
 
 switch:
   - platform: econet
@@ -229,3 +384,20 @@ switch:
     switch_datapoint: SCHEDULE
     src_address: ${thermostat_address}
     entity_category: "config"
+  - platform: econet
+    name: "Away Mode"
+    id: away_mode
+    switch_datapoint: AWAYMODE
+    src_address: ${thermostat_address}
+    icon: "mdi:home-export-outline"
+    entity_category: "config"
+    request_mod: 9
+  - platform: econet
+    name: "Comfort Boost Mode"
+    id: comfort_boost_mode
+    switch_datapoint: BOOSTMOD
+    src_address: ${thermostat_address}
+    icon: "mdi:rocket-launch-outline"
+    entity_category: "config"
+    request_mod: 9
+    disabled_by_default: true

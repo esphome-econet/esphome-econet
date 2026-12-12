@@ -24,6 +24,7 @@ select:
       0: "Internal"
       1: "Remote"
       2: "Averaged"
+      3: "Outside Temp"
     icon: "mdi:home-thermometer"
     entity_category: "config"
     request_mod: 14
