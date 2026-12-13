@@ -84,7 +84,7 @@ sensor:
     request_mod: none
     unit_of_measurement: "°F"
     accuracy_decimals: 1
-    device_class: "temperature"
+    device_class: "temperature_delta"
     state_class: "measurement"
     entity_category: "diagnostic"
   - platform: econet
@@ -369,12 +369,31 @@ sensor:
     request_mod: 7
     icon: "mdi:information-box"
     entity_category: "diagnostic"
+  - platform: econet
+    name: "ODU Expansion Valve Superheat Setpoint"
+    id: odu_expansion_valve_superheat_setpoint
+    sensor_datapoint: EXVOSHSP
+    src_address: ${thermostat_address}
+    request_mod: 3
+    unit_of_measurement: "°F"
+    accuracy_decimals: 1
+    device_class: "temperature_delta"
+    state_class: "measurement"
+    entity_category: "diagnostic"
 
 binary_sensor:
   - platform: template
     name: "ODU Defrost"
     id: odu_defrost
     device_class: running
+    entity_category: "diagnostic"
+  - platform: econet
+    name: "ODU Locked Out"
+    id: odu_locked_out
+    sensor_datapoint: ODU_LOKD
+    src_address: ${thermostat_address}
+    request_mod: 3
+    icon: "mdi:lock-outline"
     entity_category: "diagnostic"
 
 text_sensor:
@@ -405,3 +424,121 @@ text_sensor:
     src_address: ${thermostat_address}
     icon: "mdi:information-box"
     entity_category: "diagnostic"
+  - platform: econet
+    name: "ODU Lockout Reason"
+    id: odu_lockout_reason
+    sensor_datapoint: ODU_LOCK
+    src_address: ${thermostat_address}
+    request_mod: 3
+    icon: "mdi:lock-alert-outline"
+    entity_category: "diagnostic"
+
+number:
+  - platform: econet
+    name: "Heat Pump Lockout Temperature"
+    id: hp_lockout_temp
+    number_datapoint: ODU_OATL
+    src_address: ${thermostat_address}
+    min_value: 0
+    max_value: 55
+    step: 1
+    unit_of_measurement: "°F"
+    mode: "box"
+    icon: "mdi:thermometer-chevron-down"
+    entity_category: "config"
+    request_mod: 9
+    disabled_by_default: true
+  - platform: econet
+    name: "Furnace Lockout Temperature"
+    id: furnace_lockout_temp
+    number_datapoint: FURNOATL
+    src_address: ${thermostat_address}
+    min_value: 0
+    max_value: 56
+    step: 1
+    unit_of_measurement: "°F"
+    mode: "box"
+    icon: "mdi:thermometer-chevron-up"
+    entity_category: "config"
+    request_mod: 9
+    disabled_by_default: true
+  - platform: econet
+    name: "Aux Heat Hold Off Time"
+    id: aux_heat_hold_off_time
+    number_datapoint: AUXHLDOF
+    src_address: ${thermostat_address}
+    min_value: 0
+    max_value: 60
+    step: 1
+    unit_of_measurement: "min"
+    mode: "box"
+    icon: "mdi:timer-outline"
+    entity_category: "config"
+    request_mod: 9
+    disabled_by_default: true
+  - platform: econet
+    name: "ODU Quiet Speed"
+    id: odu_quiet_speed
+    number_datapoint: ODUQUIET
+    src_address: ${thermostat_address}
+    min_value: 40
+    max_value: 70
+    step: 5
+    unit_of_measurement: "%"
+    mode: "slider"
+    icon: "mdi:fan-minus"
+    entity_category: "config"
+    request_mod: 9
+    disabled_by_default: true
+
+switch:
+  - platform: econet
+    name: "ODU Noise Abatement"
+    id: odu_noise_abatement
+    switch_datapoint: ODU_NABA
+    src_address: ${thermostat_address}
+    icon: "mdi:volume-low"
+    entity_category: "config"
+    request_mod: 9
+    disabled_by_default: true
+
+select:
+  - platform: econet
+    name: "ODU Quiet Time Start"
+    id: odu_quiet_time_start
+    enum_datapoint: ODUQTSRT
+    src_address: ${thermostat_address}
+    options:
+      0: "Disabled"
+      1: "7:00 pm"
+      2: "7:30 pm"
+      3: "8:00 pm"
+      4: "8:30 pm"
+      5: "9:00 pm"
+      6: "9:30 pm"
+      7: "10:00 pm"
+      8: "10:30 pm"
+      9: "11:00 pm"
+    icon: "mdi:clock-start"
+    entity_category: "config"
+    request_mod: 9
+    disabled_by_default: true
+  - platform: econet
+    name: "ODU Quiet Time End"
+    id: odu_quiet_time_end
+    enum_datapoint: ODUQTEND
+    src_address: ${thermostat_address}
+    options:
+      0: "5:00 am"
+      1: "5:30 am"
+      2: "6:00 am"
+      3: "6:30 am"
+      4: "7:00 am"
+      5: "7:30 am"
+      6: "8:00 am"
+      7: "8:30 am"
+      8: "9:00 am"
+    icon: "mdi:clock-end"
+    entity_category: "config"
+    request_mod: 9
+    disabled_by_default: true
