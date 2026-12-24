@@ -30,7 +30,7 @@ climate:
       min_temperature: "110 °F"
       max_temperature: "140 °F"
       temperature_step:
-        target_temperature: "1.0 °F"
+        target_temperature: 1.0
         current_temperature: "0.1 °F"
     current_temperature_datapoint: UPHTRTMP
     target_temperature_datapoint: WHTRSETP
