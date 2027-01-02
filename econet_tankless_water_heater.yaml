@@ -26,9 +26,12 @@ climate:
     visual:
       min_temperature: "110 °F"
       max_temperature: "140 °F"
+      # Keep step values unitless: ESPHome 2026.11+ converts "°F" steps into °C deltas
+      # (esphome/esphome#20759), which HA exposes unconverted (home-assistant/core#190241)
+      # and ESPHome web_server/mqtt format with 5-6 decimals.
       temperature_step:
-        target_temperature: "1.0 °F"
-        current_temperature: "0.1 °F"
+        target_temperature: 1.0
+        current_temperature: 0.1
     current_temperature_datapoint: TEMP_OUT
     target_temperature_datapoint: WHTRSETP
     mode_datapoint: WHTRENAB
