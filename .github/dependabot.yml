@@ -4,22 +4,13 @@ updates:
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
-      interval: weekly
+      interval: quarterly
     rebase-strategy: auto
     open-pull-requests-limit: 10
     groups:
       github-actions:
         patterns:
           - "*"
-    commit-message:
-      prefix: "chore"
-      include: "scope"
-  - package-ecosystem: pip
-    directory: "/"
-    schedule:
-      interval: weekly
-    rebase-strategy: auto
-    open-pull-requests-limit: 5
     commit-message:
       prefix: "chore"
       include: "scope"
